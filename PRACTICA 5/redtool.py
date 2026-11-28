@@ -42,22 +42,24 @@ def formato_ip(ip:str) -> str:
     elif ip[3] == "":
         error:str = f"[ERROR] La IP {ip} no es válida: el octeto 4 está vacío."
         return error
-
-    if ip[0] < 0 or ip[0] > 255:
-        error:str = f"[ERROR] La IP {ip} no es válida: el octeto 1 {ip[0]} está fuera del rango 0-255."
-        return error
     
-    elif ip[1] < 0 or ip[1] > 255:
-        error:str = f"[ERROR] La IP {ip} no es válida: el octeto 2 {ip[1]} está fuera del rango 0-255."
-        return error
+    for numero in ip:
+        int(numero)
+        if ip[0] < 0 or ip[0] > 255:
+            error:str = f"[ERROR] La IP {ip} no es válida: el octeto 1 {ip[0]} está fuera del rango 0-255."
+            return error
+        
+        elif ip[1] < 0 or ip[1] > 255:
+            error:str = f"[ERROR] La IP {ip} no es válida: el octeto 2 {ip[1]} está fuera del rango 0-255."
+            return error
 
-    elif ip[2] < 0 or ip[2] > 255:
-        error:str = f"[ERROR] La IP {ip} no es válida: el octeto 3 {ip[2]} está fuera del rango 0-255."
-        return error
+        elif ip[2] < 0 or ip[2] > 255:
+            error:str = f"[ERROR] La IP {ip} no es válida: el octeto 3 {ip[2]} está fuera del rango 0-255."
+            return error
 
-    elif ip[3] < 0 or ip[3] > 255:
-        error:str = f"[ERROR] La IP {ip} no es válida: el octeto 4 {ip[3]} está fuera del rango 0-255."
-        return error
+        elif ip[3] < 0 or ip[3] > 255:
+            error:str = f"[ERROR] La IP {ip} no es válida: el octeto 4 {ip[3]} está fuera del rango 0-255."
+            return error
 
     for numero in ip[0]:
         if ip[0][0] == "0" and (ip[0][1] != "0" or ip[0][2] != "0" or ip[0][3] != "0"):
