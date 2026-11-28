@@ -135,7 +135,7 @@ def formato_ip(ip:str) -> str:
 
 def main():
 
-    if len(sys.argv) != 3 or len(sys.argv) != 4 or len(sys.argv) != 1:
+    if len(sys.argv) != 3 and len(sys.argv) != 4 and len(sys.argv) != 1:
         print("número de argumentos no válido", file=sys.stderr)
         return
 
