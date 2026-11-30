@@ -1,8 +1,9 @@
 """El programa te dice si una ip es válida o no. Además, te da el nombre de la tarjeta de red activa y su dirección MAC. Puedes decidir si quieres que te devuelva una, otra o las dos."""
 # Marcos Martin Reinon
+import os
+import subprocess
 import sys
 import argparse
-import psutil
 
 
 def formato_ip(ip:list[str]) -> str:
@@ -57,51 +58,207 @@ def formato_ip(ip:list[str]) -> str:
 
     return mensaje
 
-def obtener_mac_activa():
-    resultado = "Error: No se encontró ninguna tarjeta de red activa."
+def limpiar_mac(texto_mac: str) -> str:
+    mac_sin_espacios = texto_mac.strip().upper().replace("-", ":")
+    trozos = mac_sin_espacios.split(":")
+    es_valida = len(trozos) == 6
+    i = 0
+    while i < len(trozos) and es_valida:
+        parte = trozos[i]
+        if len(parte) != 2:
+            es_valida = False
+        j = 0
+        while j < len(parte) and es_valida:
+            if parte[j] not in "0123456789ABCDEF":
+                es_valida = False
+            j += 1
+        i += 1
 
-    for nombre, direcciones in psutil.net_if_addrs().items():
-        if not (nombre.lower().startswith("lo") or "loopback" in nombre.lower()):
-            stats = psutil.net_if_stats().get(nombre)
-            if stats and stats.isup:
-                for addr in direcciones:
-                    if addr.family.name == "AF_LINK":
-                        mac = addr.address.upper().replace("-", ":")
-                        resultado = f"Interfaz activa: {nombre}\nMAC: {mac}"
-                        return resultado
+    mac_formateada = ""
+    if es_valida:
+        mac_formateada = ":".join(trozos)
+    return mac_formateada
 
+
+def buscar_red_defecto_linux() -> str:
+    red_defecto = ""
+    fichero_rutas = "/proc/net/route"
+    if os.path.exists(fichero_rutas):
+        with open(fichero_rutas, "r", encoding="utf-8", errors="ignore") as f:
+            filas = f.readlines()[1:]
+        for fila in filas:
+            columnas = fila.strip().split("\t")
+            if len(columnas) >= 3 and red_defecto == "":
+                nombre_red = columnas[0]
+                destino = columnas[1]
+                if destino == "00000000" and nombre_red != "lo":
+                    red_defecto = nombre_red
+    return red_defecto
+
+
+def leer_mac_linux(nombre_red: str) -> str:
+    mac_final = ""
+    carpeta_redes = "/sys/class/net"
+    if nombre_red != "" and nombre_red != "lo" and os.path.isdir(carpeta_redes):
+        carpeta_red = os.path.join(carpeta_redes, nombre_red)
+        archivo_hw = os.path.join(carpeta_red, "address")
+        archivo_estado = os.path.join(carpeta_red, "operstate")
+        estado = ""
+        if os.path.exists(archivo_estado):
+            with open(archivo_estado, "r", encoding="utf-8", errors="ignore") as f_estado:
+                estado = f_estado.read().strip().lower()
+        if estado != "down" and os.path.exists(archivo_hw):
+            with open(archivo_hw, "r", encoding="utf-8", errors="ignore") as f_hw:
+                mac_final = limpiar_mac(f_hw.read())
+    return mac_final
+
+
+def buscar_interfaz_linux() -> str:
+    interfaz_elegida = buscar_red_defecto_linux()
+    if interfaz_elegida != "" and leer_mac_linux(interfaz_elegida) == "":
+        interfaz_elegida = ""
+
+    carpeta_redes = "/sys/class/net"
+    if interfaz_elegida == "" and os.path.isdir(carpeta_redes):
+        for red in sorted(os.listdir(carpeta_redes)):
+            if interfaz_elegida == "" and red != "lo":
+                archivo_estado = os.path.join(carpeta_redes, red, "operstate")
+                estado = ""
+                if os.path.exists(archivo_estado):
+                    with open(archivo_estado, "r", encoding="utf-8", errors="ignore") as f_estado:
+                        estado = f_estado.read().strip().lower()
+                if estado == "up" and leer_mac_linux(red) != "":
+                    interfaz_elegida = red
+    return interfaz_elegida
+
+
+def obtener_mac_linux() -> str:
+    texto_salida = ""
+    interfaz = buscar_interfaz_linux()
+    if interfaz != "":
+        mac = leer_mac_linux(interfaz)
+        if mac != "":
+            texto_salida = f"Interfaz activa: {interfaz}\nMAC: {mac}"
+    return texto_salida
+
+
+def obtener_mac_windows() -> str:
+    texto_salida = ""
+    proceso = subprocess.run(
+        ["ipconfig", "/all"],
+        capture_output=True,
+        text=True,
+        encoding="oem",
+        errors="ignore",
+    )
+    if proceso.returncode == 0:
+        nombre_actual = ""
+        mac_actual = ""
+        con_puerta_enlace = False
+        es_loopback = False
+
+        red_defecto_nombre = ""
+        red_defecto_mac = ""
+        red_activa_nombre = ""
+        red_activa_mac = ""
+
+        for linea in proceso.stdout.splitlines():
+            linea_limpia = linea.strip()
+            es_titulo = (
+                linea_limpia != ""
+                and not linea.startswith(" ")
+                and not linea.startswith("\t")
+                and linea_limpia.endswith(":")
+            )
+            if es_titulo:
+                if nombre_actual != "" and mac_actual != "" and not es_loopback:
+                    if con_puerta_enlace and red_defecto_mac == "":
+                        red_defecto_nombre = nombre_actual
+                        red_defecto_mac = mac_actual
+                    elif red_defecto_mac == "" and red_activa_mac == "":
+                        red_activa_nombre = nombre_actual
+                        red_activa_mac = mac_actual
+
+                nombre_actual = linea_limpia[:-1].strip()
+                mac_actual = ""
+                con_puerta_enlace = False
+                es_loopback = "loopback" in nombre_actual.lower()
+            elif nombre_actual != "":
+                linea_minus = linea_limpia.lower()
+                if ("dirección física" in linea_minus or "physical address" in linea_minus) and ":" in linea_limpia:
+                    valor = linea_limpia.split(":", 1)[1].strip()
+                    mac_actual = limpiar_mac(valor)
+                elif ("puerta de enlace predeterminada" in linea_minus or "default gateway" in linea_minus) and ":" in linea_limpia:
+                    puerta = linea_limpia.split(":", 1)[1].strip()
+                    if puerta != "" and puerta != "0.0.0.0":
+                        con_puerta_enlace = True
+
+        if nombre_actual != "" and mac_actual != "" and not es_loopback:
+            if con_puerta_enlace and red_defecto_mac == "":
+                red_defecto_nombre = nombre_actual
+                red_defecto_mac = mac_actual
+            elif red_defecto_mac == "" and red_activa_mac == "":
+                red_activa_nombre = nombre_actual
+                red_activa_mac = mac_actual
+
+        if red_defecto_mac != "":
+            texto_salida = f"Interfaz activa: {red_defecto_nombre}\nMAC: {red_defecto_mac}"
+        elif red_activa_mac != "":
+            texto_salida = f"Interfaz activa: {red_activa_nombre}\nMAC: {red_activa_mac}"
+
+    return texto_salida
+
+
+def obtener_mac_activa() -> str:
+    resultado = ""
+    if sys.platform.startswith("linux"):
+        resultado = obtener_mac_linux()
+    elif sys.platform.startswith("win"):
+        resultado = obtener_mac_windows()
+
+    if resultado == "":
+        resultado = "[ERROR] No se ha encontrado ninguna tarjeta de red activa."
     return resultado
 
 
 def main():
 
-    if len(sys.argv) == 1:
-        print("Para comprobar si una ip es válida, introduce -ip (xxxx.xxxx.xxxx.xxxx) como argumento. Para obtener el nombre de la tarjeta de red activa y su dirección MAC, introduce -mac como argumento.")
-        return
-
-    if len(sys.argv) != 3 and len(sys.argv) != 4 and len(sys.argv) != 1:
-        print("número de argumentos no válido", file=sys.stderr)
-        return
-
-    #Crear parser
-    parser = argparse.ArgumentParser(description="mac e ip")
-    parser.add_argument("-ip", type=formato_ip, help="Dirección IP")
-    parser.add_argument("-mac", action="store_true", help="Muestra la MAC de la tarjeta activa")
+    parser = argparse.ArgumentParser(
+        prog="redtool.py",
+        description="Validador de direcciones IPv4 y consulta de la dirección MAC de la tarjeta activa.",
+    )
+    parser.add_argument("-ip", metavar="DIRECCION", type=str, help="Dirección IPv4 a validar")
+    parser.add_argument("-mac", action="store_true", help="Muestra el nombre de la interfaz activa y su dirección MAC")
 
     args = parser.parse_args()
 
-    #Entrada
-    ip_texto:str = sys.argv[2]
-    ip:list[str] = ip_texto.split(".")
+    if args.ip is None and not args.mac:
+        parser.print_help()
+        sys.exit(2)
 
-    #Asignar funciones
-    argv1:str = formato_ip(ip)
-    argv2:str = obtener_mac_activa()
-    #Salida
+    codigo_salida = 0
+    mensaje_ip = ""
+    mensaje_mac = ""
+
+    if args.ip is not None:
+        octetos = args.ip.split(".")
+        mensaje_ip = formato_ip(octetos)
+        if not mensaje_ip.startswith("[OK]"):
+            codigo_salida = 1
+
     if args.mac:
-        print(argv2)
-    if args.ip:
-        print(argv1)
+        mensaje_mac = obtener_mac_activa()
+        if mensaje_mac.startswith("[ERROR]"):
+            codigo_salida = 1
+
+    # Salida
+    if mensaje_ip != "":
+        print(mensaje_ip)
+
+    if mensaje_mac != "":
+        print(mensaje_mac)
+
+    sys.exit(codigo_salida)
         
 if __name__ == "__main__":
     """Ejecuta el programa"""
