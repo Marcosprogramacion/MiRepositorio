@@ -225,15 +225,18 @@ def main():
 
     parser = argparse.ArgumentParser(
         prog="redtool.py",
+        usage="redtool.py [-h] [-ip DIRECCION] [-mac]",
+        add_help=False,
         description="Validador de direcciones IPv4 y consulta de la dirección MAC de la tarjeta activa.",
     )
+    parser.add_argument("-h", "--help", action="help", help="Muestra este mensaje de ayuda y sale.")
     parser.add_argument("-ip", metavar="DIRECCION", type=str, help="Dirección IPv4 a validar")
     parser.add_argument("-mac", action="store_true", help="Muestra el nombre de la interfaz activa y su dirección MAC")
 
     args = parser.parse_args()
 
     if args.ip is None and not args.mac:
-        parser.print_help()
+        print("usage: redtool.py [-h] [-ip DIRECCION] [-mac]")
         sys.exit(2)
 
     codigo_salida = 0
@@ -251,7 +254,6 @@ def main():
         if mensaje_mac.startswith("[ERROR]"):
             codigo_salida = 1
 
-    # Salida
     if mensaje_ip != "":
         print(mensaje_ip)
 
